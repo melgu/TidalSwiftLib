@@ -6,9 +6,13 @@
 //  Copyright © 2026 Melvin Gundlach. All rights reserved.
 //
 
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 import Foundation
+#if canImport(OSLog)
 import OSLog
+#endif
 
 private let logger = Logger(category: "PKCELogin")
 
@@ -49,7 +53,11 @@ extension Session {
 			randomBytes[index] = .random(in: .min ... .max)
 		}
 		let codeVerifier = Data(randomBytes).base64URLEncodedString()
+#if canImport(CryptoKit)
 		let codeChallenge = Data(SHA256.hash(data: Data(codeVerifier.utf8))).base64URLEncodedString()
+#else
+		let codeChallenge = Data(PortableSHA256.hash(data: Data(codeVerifier.utf8))).base64URLEncodedString()
+#endif
 		let clientUniqueKey = String(UInt64.random(in: .min ... .max), radix: 16)
 		
 		var components = URLComponents(string: AuthInformation.PKCEAuthorizeLocation)!

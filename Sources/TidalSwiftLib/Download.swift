@@ -8,7 +8,9 @@
 
 import Foundation
 import Observation
+#if canImport(OSLog)
 import OSLog
+#endif
 
 private let logger = Logger(category: "Download")
 
@@ -215,8 +217,9 @@ public class Download {
 		let path = path(in: options.destination, parentFolder: parentFolder, name: filename, pathExtension: "mp4")
 		
 		let tags = await metadata.tags(for: video)
+		let file: URL
 		do {
-			try await HLSDownloader.download(url, to: path, tags: tags) { progress in
+			file = try await HLSDownloader.download(url, to: path, tags: tags) { progress in
 				task.progress = progress
 			}
 		} catch {
@@ -224,7 +227,7 @@ public class Download {
 			throw .transfer(underlying: error)
 		}
 		logger.debug("Download Finished: \(filename)")
-		return path
+		return file
 	}
 	
 	@discardableResult

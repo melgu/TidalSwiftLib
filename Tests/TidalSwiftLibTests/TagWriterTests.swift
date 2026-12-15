@@ -3,11 +3,11 @@
 //  TidalSwiftLibTests
 //
 
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
 import Foundation
-import ImageIO
 import Testing
-import UniformTypeIdentifiers
 @testable import TidalSwiftLib
 
 /// A temporary directory, removed again when the test ends
@@ -41,17 +41,14 @@ private let tags = AudioTags(
 	cover: nil
 )
 
-/// A 2×3 PNG
-private func pngCover() throws -> Data {
-	let context = try #require(CGContext(data: nil, width: 2, height: 3, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
-	context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
-	context.fill(CGRect(x: 0, y: 0, width: 2, height: 3))
-	let image = try #require(context.makeImage())
-	let data = NSMutableData()
-	let destination = try #require(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
-	CGImageDestinationAddImage(destination, image, nil)
-	#expect(CGImageDestinationFinalize(destination))
-	return data as Data
+/// Images that need no ImageIO to make them
+nonisolated enum TestImages {
+	/// A red 2×3 RGB PNG
+	static let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEElEQVR4nGP4z8AARAwoFABE0AX7pM/egAAAAABJRU5ErkJggg==")!
+	/// A 4×5 RGBA PNG
+	static let pngWithAlpha = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAFCAYAAABirU3bAAAAEUlEQVR4nGNgYPjfgIopFwAA30kd7ZA2FFIAAAAASUVORK5CYII=")!
+	/// A 5×7 baseline JPEG, with JFIF, Exif and Photoshop segments before the frame
+	static let jpeg = Data(base64Encoded: "/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAABaADAAQAAAABAAAABwAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmACZjs+EJ+/8AAEQgABwAFAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMAAgICAgICAwICAwUDAwMFBgUFBQUGCAYGBgYGCAoICAgICAgKCgoKCgoKCgwMDAwMDA4ODg4ODw8PDw8PDw8PD//bAEMBAgICBAQEBwQEBxALCQsQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEP/dAAQAAf/aAAwDAQACEQMRAD8A+L6KKK/lM/38P//Z")!
 }
 
 // MARK: - FLAC
@@ -209,7 +206,7 @@ struct FLACTagWriterTests {
 	
 	@Test func writesPicture() async throws {
 		var withCover = tags
-		let cover = try pngCover()
+		let cover = TestImages.png
 		withCover.cover = cover
 		
 		let directory = try TemporaryDirectory()
@@ -262,6 +259,7 @@ struct FLACTagWriterTests {
 
 // MARK: - MP4
 
+#if canImport(AVFoundation)
 struct MP4TagWriterTests {
 	/// One second of silent AAC in an M4A container
 	static func silentM4A(at url: URL) throws {
@@ -284,7 +282,7 @@ struct MP4TagWriterTests {
 	@Test func writesITunesMetadata() async throws {
 		var withCover = tags
 		withCover.isCompilation = true
-		withCover.cover = try pngCover()
+		withCover.cover = TestImages.png
 		
 		let directory = try TemporaryDirectory()
 		let url = directory.url.appendingPathComponent("track.m4a")
@@ -337,3 +335,4 @@ struct MP4TagWriterTests {
 		#expect(metadata[.iTunesMetadataSongName] != nil)
 	}
 }
+#endif

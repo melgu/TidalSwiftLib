@@ -6,6 +6,7 @@
 //  Copyright © 2026 Melvin Gundlach. All rights reserved.
 //
 
+#if canImport(Security)
 import Foundation
 import Security
 
@@ -67,3 +68,4 @@ enum Keychain {
 		}
 	}
 }
+#endif

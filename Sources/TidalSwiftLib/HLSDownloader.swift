@@ -7,7 +7,12 @@
 //
 
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
 
 /// Downloads the best variant of an HLS stream into an MP4 file, without re-encoding it.
 ///
@@ -24,9 +29,13 @@ nonisolated public enum HLSDownloader {
 	private static let parallelSegments = 4
 	private static let attempts = 4
 	
+	/// Without AVFoundation, the transport stream is kept as it is, with the extension `ts` and without tags.
+	///
 	/// - Parameter progress: The fraction of segments downloaded so far
+	/// - Returns: The downloaded file, which is `outputURL` where AVFoundation exports the MP4 file
 	@concurrent
-	public static func download(_ manifestURL: URL, to outputURL: URL, tags: VideoTags?, progress: @escaping @MainActor @Sendable (Double) -> Void) async throws {
+	@discardableResult
+	public static func download(_ manifestURL: URL, to outputURL: URL, tags: VideoTags?, progress: @escaping @MainActor @Sendable (Double) -> Void) async throws -> URL {
 		let fileManager = FileManager.default
 		try fileManager.createDirectory(at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 		let temporaryDirectory = try fileManager.replacementDirectory(for: outputURL)
@@ -47,6 +56,7 @@ nonisolated public enum HLSDownloader {
 		}
 		try handle.close()
 		
+#if canImport(AVFoundation)
 		let exportURL = temporaryDirectory.appendingPathComponent("video.mp4")
 		guard let exportSession = AVAssetExportSession(asset: AVURLAsset(url: streamURL), presetName: AVAssetExportPresetPassthrough) else {
 			throw DownloadError.exportUnavailable
@@ -66,11 +76,17 @@ nonisolated public enum HLSDownloader {
 				throw DownloadError.exportFailed(exportSession.error)
 			}
 		}
+		let fileURL = outputURL
+#else
+		let exportURL = streamURL
+		let fileURL = outputURL.deletingPathExtension().appendingPathExtension("ts")
+#endif
 		
-		if fileManager.fileExists(atPath: outputURL.path) {
-			try fileManager.removeItem(at: outputURL)
+		if fileManager.fileExists(atPath: fileURL.path) {
+			try fileManager.removeItem(at: fileURL)
 		}
-		try fileManager.moveItem(at: exportURL, to: outputURL)
+		try fileManager.moveItem(at: exportURL, to: fileURL)
+		return fileURL
 	}
 	
 	/// Loads a few segments at the same time, but hands them to `write` in their order

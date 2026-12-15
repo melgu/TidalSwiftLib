@@ -13,9 +13,11 @@ Changes to the public API affect the app, the command line tool and outside user
 
 ## Architecture
 
-**Networking (`Network.swift`):** Async/await HTTP client supporting GET/POST/DELETE. All Tidal API calls go through `Session` (`Session/Session.swift`), which holds auth state and constructs requests. Its requests (`Session/Requests.swift`) throw a `RequestError` when Tidal answers with a status other than 2xx, so a function that ignores the response still notices a rejected change. The login (tokens and client ID) is stored in the login keychain through `Keychain.swift`, not UserDefaults, under the `keychainService` passed to `Session`. API credentials live in `Config.swift` — treat these as sensitive.
+**Networking (`Network.swift`):** Async/await HTTP client supporting GET/POST/DELETE. All Tidal API calls go through `Session` (`Session/Session.swift`), which holds auth state and constructs requests. Its requests (`Session/Requests.swift`) throw a `RequestError` when Tidal answers with a status other than 2xx, so a function that ignores the response still notices a rejected change. The login (tokens and client ID) is stored in the login keychain through `Keychain.swift`, not UserDefaults, under the `keychainService` passed to `Session`. Without the Security framework, `CredentialFile.swift` takes its place with a file the user alone can read. API credentials live in `Config.swift` — treat these as sensitive.
 
 **Downloads (`Download.swift`):** Downloads tracks, albums, artists, playlists and videos into the destination given by `DownloadOptions`, which also sets audio quality and Dolby Atmos. `Metadata` tags downloaded tracks without dependencies: `FLACTagWriter` writes Vorbis comment and picture blocks, `MP4TagWriter` uses an AVFoundation passthrough export.
+
+**Platforms:** The library runs on Apple's platforms and on Linux, and the command line tool uses it on both. Code that needs an Apple framework sits behind `#if canImport(…)`, with a stand-in where the feature has to work everywhere: `Logger.swift` replaces OSLog (silent unless `TIDALSWIFT_LOG` is set to `debug` or any other value), `PortableSHA256` replaces CryptoKit for the PKCE challenge, `ImageHeader` replaces ImageIO for the FLAC cover, and `CredentialFile.swift` replaces the keychain. `PortableSHA256` and `ImageHeader` are built on Apple's platforms too, so the tests compare them with the originals. Without AVFoundation, there's no playback (`makeAsset`), MP4 files stay untagged, and videos are kept as transport streams. Files that use `URLSession` or `XMLParser` import `FoundationNetworking` or `FoundationXML` where those exist. Write replacement files through `FileManager.replacementDirectory(for:)`, as Linux's `itemReplacementDirectory` leaves a folder behind.
 
 **Models (`Codables/`):** `Codable` structs for every Tidal entity — `Album`, `Artist`, `Track`, `Video`, `Playlist`, login responses, etc.
 
@@ -36,6 +38,9 @@ The package has no dependencies.
 
 Plain `swift test` runs both targets, so pass a filter to leave out the live tests, which need the network and take a few seconds.
 
+- `container run --rm -m 8G -v "$PWD":/src -v /tmp/linux-build:/build -w /src swift:latest swift test --scratch-path /build --filter TidalSwiftLibTests`
+  Build and test on Linux with Apple's `container` tool (`brew install container`), or the same `docker run`. The scratch path keeps the Linux build out of `.build`. Check changes that touch Apple frameworks or Foundation APIs this way, as Foundation differs on Linux.
+
 To work on the library together with the app or the command line tool, clone the repos next to each other. Dragging this folder into the TidalSwift Xcode project uses it in place of the released version; the command line tool's `Package.swift` can point to `../TidalSwiftLib` with `.package(path:)`.
 
 ## Coding Style & Naming Conventions
@@ -46,7 +51,7 @@ Prefer `async/await` over callback-style APIs.
 Never mess with indentation or whitespace on unrelated lines, but make sure that new or edited blocks have correct indentation.
 Blank lines inside a type or function carry the indentation of the surrounding block (e.g. a single tab between two methods), they are not left empty. Only blank lines at the top level of a file are empty. Editors and tools tend to strip this whitespace, so check the diff of new or edited code for bare blank lines (`git diff | grep -n '^+$'`).
 Default Actor Isolation is set to `MainActor`, with the upcoming features of Approachable Concurrency enabled in `Package.swift`.
-Log with OSLog instead of `print`: declare `private let logger = Logger(category: "<FileName>")` per file, using the `Logger(category:)` init in `Logger.swift` (subsystem `de.melgu.TidalSwiftLib`). The library must not write to stdout, as a command line tool's output would break. Log tokens, credentials and request headers only with `privacy: .private`, never `.public`; `Network` logs bodies and responses only in debug builds, with secrets redacted.
+Log with OSLog instead of `print`: declare `private let logger = Logger(category: "<FileName>")` per file, using the `Logger(category:)` init in `Logger.swift` (subsystem `de.melgu.TidalSwiftLib`). Import OSLog inside `#if canImport(OSLog)`; the stand-in for Linux has only `debug`, `notice` and `error`, and the privacy options `.public` and `.private`. The library must not write to stdout, as a command line tool's output would break. Log tokens, credentials and request headers only with `privacy: .private`, never `.public`; `Network` logs bodies and responses only in debug builds, with secrets redacted.
 
 ## Commit & Pull Request Guidelines
 

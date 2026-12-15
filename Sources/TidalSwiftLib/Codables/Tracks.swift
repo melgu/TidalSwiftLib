@@ -6,7 +6,9 @@
 //  Copyright © 2020 Melvin Gundlach. All rights reserved.
 //
 
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
 import Foundation
 
 struct Tracks: @MainActor PagedList {
@@ -148,7 +150,7 @@ public struct AudioStream {
 	}
 	
 	init(trackId: Int, manifest: DASHManifest, isDolbyAtmos: Bool) {
-		self.url = DASHAsset.url(trackId: trackId)
+		self.url = DASHStreamURL.url(trackId: trackId)
 		self.pathExtension = manifest.isFLAC ? "flac" : "m4a"
 		self.isDolbyAtmos = isDolbyAtmos
 		self.dashManifest = manifest
@@ -160,6 +162,7 @@ public struct AudioStream {
 		dashManifest != nil
 	}
 	
+#if canImport(AVFoundation)
 	/// An asset AVPlayer can play, which a plain `AVURLAsset(url:)` isn't for DASH streams
 	public func makeAsset(options: [String: Any]? = nil) -> AVURLAsset {
 		if let dashManifest, let trackId {
@@ -167,6 +170,7 @@ public struct AudioStream {
 		}
 		return AVURLAsset(url: url, options: options)
 	}
+#endif
 	
 	/// Stores the stream in a single file, replacing an existing one
 	public func download(to path: URL) async throws {

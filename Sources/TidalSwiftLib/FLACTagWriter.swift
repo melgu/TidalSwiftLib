@@ -7,8 +7,10 @@
 //
 
 import Foundation
+#if canImport(ImageIO)
 import ImageIO
 import UniformTypeIdentifiers
+#endif
 
 /// Writes tags as a Vorbis comment and the cover as a picture block.
 ///
@@ -141,7 +143,8 @@ nonisolated enum FLACTagWriter {
 		return body
 	}
 	
-	private static func pictureBody(for image: Data) -> Data? {
+	static func imageHeader(of image: Data) -> ImageHeader? {
+#if canImport(ImageIO)
 		guard let source = CGImageSourceCreateWithData(image as CFData, nil),
 			  let typeIdentifier = CGImageSourceGetType(source) as String?,
 			  let mimeType = UTType(typeIdentifier)?.preferredMIMEType,
@@ -150,8 +153,24 @@ nonisolated enum FLACTagWriter {
 			  let height = properties[kCGImagePropertyPixelHeight] as? Int else {
 			return nil
 		}
-		let bitsPerComponent = properties[kCGImagePropertyDepth] as? Int ?? 8
-		let componentCount = properties[kCGImagePropertyHasAlpha] as? Bool == true ? 4 : 3
+		return ImageHeader(
+			mimeType: mimeType,
+			width: width,
+			height: height,
+			bitsPerComponent: properties[kCGImagePropertyDepth] as? Int ?? 8,
+			hasAlpha: properties[kCGImagePropertyHasAlpha] as? Bool == true
+		)
+#else
+		ImageHeader(image)
+#endif
+	}
+	
+	private static func pictureBody(for image: Data) -> Data? {
+		guard let header = imageHeader(of: image) else {
+			return nil
+		}
+		let (mimeType, width, height, bitsPerComponent) = (header.mimeType, header.width, header.height, header.bitsPerComponent)
+		let componentCount = header.hasAlpha ? 4 : 3
 		
 		let mime = Data(mimeType.utf8)
 		var body = Data()

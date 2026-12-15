@@ -7,7 +7,12 @@
 //
 
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+#if canImport(OSLog)
 import OSLog
+#endif
 import RegexBuilder
 
 private let logger = Logger(category: "Network")

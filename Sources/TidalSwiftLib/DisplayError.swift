@@ -7,7 +7,9 @@
 //
 
 import Foundation
+#if canImport(OSLog)
 import OSLog
+#endif
 
 private let logger = Logger(category: "DisplayError")
 

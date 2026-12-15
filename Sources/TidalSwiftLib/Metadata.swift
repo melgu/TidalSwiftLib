@@ -7,7 +7,12 @@
 //
 
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+#if canImport(OSLog)
 import OSLog
+#endif
 
 private let logger = Logger(category: "Metadata")
 
@@ -54,8 +59,13 @@ class Metadata {
 			switch path.pathExtension.lowercased() {
 			case "flac":
 				try await FLACTagWriter.write(tags, to: path)
+#if canImport(AVFoundation)
 			case "m4a", "mp4":
 				try await MP4TagWriter.write(tags, to: path)
+#else
+			case "m4a", "mp4":
+				logger.notice("No tags for \(path.lastPathComponent), as MP4 tags need AVFoundation")
+#endif
 			default:
 				logger.error("Unsupported file type \(path.pathExtension)")
 			}

@@ -7,6 +7,9 @@
 //
 
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 
 /// The single audio representation of a track's DASH manifest, as `playbackinfopostpaywall` returns it to the PKCE client.
 ///

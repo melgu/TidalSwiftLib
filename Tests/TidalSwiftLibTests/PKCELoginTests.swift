@@ -3,7 +3,9 @@
 //  TidalSwiftLibTests
 //
 
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 import Foundation
 import Testing
 @testable import TidalSwiftLib
@@ -36,7 +38,11 @@ struct PKCELoginTests {
 	@Test func loginUrlCarriesS256Challenge() {
 		let authorization = session.startPKCEAuthorization()
 		let query = queryItems(of: authorization.loginUrl)
+#if canImport(CryptoKit)
 		let expectedChallenge = base64URL(Data(SHA256.hash(data: Data(authorization.codeVerifier.utf8))))
+#else
+		let expectedChallenge = base64URL(Data(PortableSHA256.hash(data: Data(authorization.codeVerifier.utf8))))
+#endif
 		
 		#expect(query["code_challenge"] == expectedChallenge)
 		#expect(query["code_challenge_method"] == "S256")

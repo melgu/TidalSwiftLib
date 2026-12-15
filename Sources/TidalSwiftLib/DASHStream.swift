@@ -6,26 +6,32 @@
 //  Copyright © 2026 Melvin Gundlach. All rights reserved.
 //
 
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
 import Foundation
 
+/// The URL a DASH stream gets, with a custom scheme that `DASHAsset` answers
+nonisolated enum DASHStreamURL {
+	static let scheme = "tidalswift-dash"
+	
+	static func url(trackId: Int) -> URL {
+		URL(string: "\(scheme)://track/\(trackId).m3u8")!
+	}
+}
+
+#if canImport(AVFoundation)
 /// Plays a DASH manifest by handing AVPlayer an equivalent HLS playlist.
 ///
 /// AVPlayer neither plays DASH nor HLS playlists from local files, but it asks a resource loader for URLs with a custom scheme.
 /// The loader answers the playlist request, AVPlayer loads the segments from Tidal itself.
 nonisolated final class DASHAsset: AVURLAsset, @unchecked Sendable {
-	static let scheme = "tidalswift-dash"
-	
 	/// The asset only holds its resource loader's delegate weakly
 	private let loader: PlaylistLoader
 	
-	static func url(trackId: Int) -> URL {
-		URL(string: "\(scheme)://track/\(trackId).m3u8")!
-	}
-	
 	init(manifest: DASHManifest, trackId: Int, options: [String: Any]?) {
 		loader = PlaylistLoader(playlist: Data(manifest.hlsPlaylist.utf8))
-		super.init(url: Self.url(trackId: trackId), options: options)
+		super.init(url: DASHStreamURL.url(trackId: trackId), options: options)
 		resourceLoader.setDelegate(loader, queue: .global(qos: .userInitiated))
 	}
 	
@@ -37,13 +43,14 @@ nonisolated final class DASHAsset: AVURLAsset, @unchecked Sendable {
 		}
 		
 		func resourceLoader(_ resourceLoader: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest) -> Bool {
-			guard loadingRequest.request.url?.scheme == DASHAsset.scheme else { return false }
+			guard loadingRequest.request.url?.scheme == DASHStreamURL.scheme else { return false }
 			loadingRequest.dataRequest?.respond(with: playlist)
 			loadingRequest.finishLoading()
 			return true
 		}
 	}
 }
+#endif
 
 /// Joins the segments of a DASH manifest into a single file
 nonisolated enum DASHDownloader {

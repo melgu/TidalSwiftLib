@@ -6,6 +6,7 @@
 //  Copyright © 2026 Melvin Gundlach. All rights reserved.
 //
 
+#if canImport(AVFoundation)
 import Foundation
 import AVFoundation
 
@@ -112,3 +113,4 @@ nonisolated enum MP4TagWriter {
 		return data as NSData
 	}
 }
+#endif
