@@ -12,7 +12,7 @@ import OSLog
 #endif
 
 extension Logger {
-	init(category: String) {
+	nonisolated init(category: String) {
 		self.init(subsystem: "de.melgu.TidalSwiftLib", category: category)
 	}
 }

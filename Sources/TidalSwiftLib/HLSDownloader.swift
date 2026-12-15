@@ -17,7 +17,7 @@ import AVFoundation
 /// Downloads the best variant of an HLS stream into an MP4 file, without re-encoding it.
 ///
 /// Tidal's videos are transport stream segments with video and audio muxed together.
-/// Joined one after the other, they form a single transport stream, which AVFoundation exports as MP4.
+/// Joined one after the other, they form a single transport stream, which AVFoundation exports as MP4, or ffmpeg where there's no AVFoundation.
 nonisolated public enum HLSDownloader {
 	enum DownloadError: Error {
 		case invalidServerResponse(statusCode: Int)
@@ -29,10 +29,11 @@ nonisolated public enum HLSDownloader {
 	private static let parallelSegments = 4
 	private static let attempts = 4
 	
-	/// Without AVFoundation, the transport stream is kept as it is, with the extension `ts` and without tags.
+	/// Without AVFoundation, ffmpeg makes the MP4 file if it's installed.
+	/// Without either, or if ffmpeg fails, the transport stream is kept as it is, with the extension `ts` and without tags.
 	///
 	/// - Parameter progress: The fraction of segments downloaded so far
-	/// - Returns: The downloaded file, which is `outputURL` where AVFoundation exports the MP4 file
+	/// - Returns: The downloaded file, which is `outputURL` unless it's the transport stream
 	@concurrent
 	@discardableResult
 	public static func download(_ manifestURL: URL, to outputURL: URL, tags: VideoTags?, progress: @escaping @MainActor @Sendable (Double) -> Void) async throws -> URL {
@@ -78,8 +79,15 @@ nonisolated public enum HLSDownloader {
 		}
 		let fileURL = outputURL
 #else
-		let exportURL = streamURL
-		let fileURL = outputURL.deletingPathExtension().appendingPathExtension("ts")
+		let exportURL: URL
+		let fileURL: URL
+		if let remuxedURL = await FFmpeg.taggedMP4(fromTransportStream: streamURL, tags: tags, in: temporaryDirectory) {
+			exportURL = remuxedURL
+			fileURL = outputURL
+		} else {
+			exportURL = streamURL
+			fileURL = outputURL.deletingPathExtension().appendingPathExtension("ts")
+		}
 #endif
 		
 		if fileManager.fileExists(atPath: fileURL.path) {

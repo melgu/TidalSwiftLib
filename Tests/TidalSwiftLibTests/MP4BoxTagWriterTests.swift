@@ -8,7 +8,7 @@ import Testing
 @testable import TidalSwiftLib
 
 /// Builds and reads the few boxes the tests need
-nonisolated private enum Boxes {
+nonisolated enum Boxes {
 	struct Box {
 		let type: String
 		let start: Int
