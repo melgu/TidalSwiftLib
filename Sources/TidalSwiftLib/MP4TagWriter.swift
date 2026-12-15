@@ -46,6 +46,10 @@ nonisolated enum MP4TagWriter {
 		_ = try FileManager.default.replaceItemAt(url, withItemAt: temporaryUrl)
 	}
 	
+	/// The freeform `----` item with the mean `com.apple.iTunes` and the name `ISRC`, as taggers like MusicBrainz Picard write it.
+	/// The SDK has no constant for its key space, but AVFoundation reads such items into it, with the key split into mean and name at its last dot.
+	static let isrcIdentifier = AVMetadataItem.identifier(forKey: "com.apple.iTunes.ISRC", keySpace: AVMetadataKeySpace(rawValue: "itlk"))!
+	
 	private static func metadataItems(for tags: AudioTags) -> [AVMetadataItem] {
 		var items = [
 			item(.iTunesMetadataSongName, tags.title),
@@ -54,6 +58,7 @@ nonisolated enum MP4TagWriter {
 			item(.iTunesMetadataAlbumArtist, tags.albumArtist),
 			item(.iTunesMetadataReleaseDate, tags.releaseDate),
 			item(.iTunesMetadataCopyright, tags.copyright),
+			item(isrcIdentifier, tags.isrc),
 		].compactMap { $0 }
 		items.append(item(.iTunesMetadataTrackNumber, numberPair(tags.trackNumber, of: tags.trackTotal, trailingPadding: true), dataType: kCMMetadataBaseDataType_RawData))
 		items.append(item(.iTunesMetadataDiscNumber, numberPair(tags.discNumber, of: tags.discTotal, trailingPadding: false), dataType: kCMMetadataBaseDataType_RawData))

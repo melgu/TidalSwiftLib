@@ -59,15 +59,20 @@ nonisolated enum Boxes {
 		return level
 	}
 	
-	/// The items of the `ilst` box, by type
+	/// The items of the `ilst` box, by type, and freeform items by `----:<mean>:<name>`
 	static func items(in bytes: [UInt8]) -> [String: (dataType: UInt64, value: [UInt8])] {
 		var result = [String: (dataType: UInt64, value: [UInt8])]()
 		for list in find(["moov", "udta", "meta", "ilst"], in: bytes) {
 			for item in children(bytes, list.contentStart..<list.end) {
-				guard let data = children(bytes, item.contentStart..<item.end).first(where: { $0.type == "data" }) else {
+				let entries = children(bytes, item.contentStart..<item.end)
+				guard let data = entries.first(where: { $0.type == "data" }) else {
 					continue
 				}
-				result[item.type] = (number(bytes, at: data.contentStart, byteCount: 4), Array(bytes[(data.contentStart + 8)..<data.end]))
+				func text(_ type: String) -> String {
+					entries.first { $0.type == type }.map { String(decoding: bytes[($0.contentStart + 4)..<$0.end], as: UTF8.self) } ?? ""
+				}
+				let key = item.type == "----" ? "----:\(text("mean")):\(text("name"))" : item.type
+				result[key] = (number(bytes, at: data.contentStart, byteCount: 4), Array(bytes[(data.contentStart + 8)..<data.end]))
 			}
 		}
 		return result
@@ -162,6 +167,7 @@ struct MP4BoxTagWriterTests {
 		#expect(items["covr"]?.value == [UInt8](TestImages.png))
 		#expect(items["cprt"] == nil)
 		#expect(items["cpil"] == nil)
+		#expect(items["----:com.apple.iTunes:ISRC"] == nil)
 	}
 	
 	@Test func marksJPEGCover() async throws {
@@ -187,19 +193,30 @@ struct MP4BoxTagWriterTests {
 		#expect(try await Self.write(rewritten, tags: retitled) == rewritten)
 	}
 	
-	/// Like `iTunSMPB`, which AAC needs for gapless playback
+	static func freeformItem(_ name: String, _ value: String) -> [UInt8] {
+		Boxes.box("----", Boxes.fullBox("mean", Array("com.apple.iTunes".utf8)) + Boxes.fullBox("name", Array(name.utf8)) + Boxes.box("data", Boxes.uint32(1) + Boxes.uint32(0) + Array(value.utf8)))
+	}
+	
+	/// Like `iTunSMPB`, which AAC needs for gapless playback, while the old title and ISRC are replaced
 	@Test func keepsOtherItems() async throws {
-		let freeform = Boxes.box("----", Boxes.fullBox("mean", Array("com.apple.iTunes".utf8)) + Boxes.fullBox("name", Array("iTunSMPB".utf8)) + Boxes.box("data", Boxes.uint32(1) + Boxes.uint32(0) + Array(" 00000000 00000840".utf8)))
 		let oldTitle = Boxes.box("\u{A9}nam", Boxes.box("data", Boxes.uint32(1) + Boxes.uint32(0) + Array("Old".utf8)))
 		let handler = Boxes.fullBox("hdlr", Boxes.uint32(0) + Array("mdirappl".utf8) + Array(repeating: 0, count: 9))
-		let meta = Boxes.fullBox("meta", handler + Boxes.box("ilst", freeform + oldTitle))
+		let list = Self.freeformItem("iTunSMPB", " 00000000 00000840") + oldTitle + Self.freeformItem("ISRC", "OLD000000000")
+		let meta = Boxes.fullBox("meta", handler + Boxes.box("ilst", list))
+		var withISRC = tags
+		withISRC.isrc = "USQX91300108"
 		
-		let tagged = try await Self.write(Self.file(movieFirst: true, userData: meta))
-		let list = try #require(Boxes.find(["moov", "udta", "meta", "ilst"], in: tagged).first)
-		let types = Boxes.children(tagged, list.contentStart..<list.end).map(\.type)
+		let tagged = try await Self.write(Self.file(movieFirst: true, userData: meta), tags: withISRC)
+		let taggedList = try #require(Boxes.find(["moov", "udta", "meta", "ilst"], in: tagged).first)
+		let types = Boxes.children(tagged, taggedList.contentStart..<taggedList.end).map(\.type)
+		let items = Boxes.items(in: tagged)
 		#expect(types.first == "----")
 		#expect(types.filter { $0 == "©nam" }.count == 1)
-		#expect(Boxes.items(in: tagged)["©nam"]?.value == Array("Get Lucky".utf8))
+		#expect(types.filter { $0 == "----" }.count == 2)
+		#expect(items["©nam"]?.value == Array("Get Lucky".utf8))
+		#expect(items["----:com.apple.iTunes:iTunSMPB"]?.value == Array(" 00000000 00000840".utf8))
+		#expect(items["----:com.apple.iTunes:ISRC"]?.dataType == 1)
+		#expect(items["----:com.apple.iTunes:ISRC"]?.value == Array("USQX91300108".utf8))
 		#expect(Boxes.find(["moov", "udta", "meta", "hdlr"], in: tagged).count == 1)
 		#expect(Self.chunksAtOffsets(in: tagged) == chunks)
 	}

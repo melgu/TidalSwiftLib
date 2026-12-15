@@ -349,6 +349,7 @@ struct MP4TagWriterTests {
 		#expect(try await string(.iTunesMetadataAlbumArtist) == "Daft Punk")
 		#expect(try await string(.iTunesMetadataReleaseDate) == "2013-05-17")
 		#expect(try await string(.iTunesMetadataCopyright) == "℗ 2013 Daft Life")
+		#expect(try await string(MP4TagWriter.isrcIdentifier) == "USQX91300108")
 		
 		let trackNumber = try await metadata[.iTunesMetadataTrackNumber]?.load(.dataValue)
 		#expect(trackNumber == Data([0, 0, 0, 8, 0, 13, 0, 0]))
@@ -369,6 +370,7 @@ struct MP4TagWriterTests {
 		sparse.artist = nil
 		sparse.albumArtist = ""
 		sparse.copyright = nil
+		sparse.isrc = ""
 		sparse.isExplicit = false
 		
 		let directory = try TemporaryDirectory()
@@ -380,10 +382,27 @@ struct MP4TagWriterTests {
 		#expect(metadata[.iTunesMetadataArtist] == nil)
 		#expect(metadata[.iTunesMetadataAlbumArtist] == nil)
 		#expect(metadata[.iTunesMetadataCopyright] == nil)
+		#expect(metadata[MP4TagWriter.isrcIdentifier] == nil)
 		#expect(metadata[.iTunesMetadataContentRating] == nil)
 		#expect(metadata[.iTunesMetadataDiscCompilation] == nil)
 		#expect(metadata[.iTunesMetadataCoverArt] == nil)
 		#expect(metadata[.iTunesMetadataSongName] != nil)
+	}
+	
+	@Test(arguments: Writer.allCases)
+	func rewritingKeepsOneISRC(writer: Writer) async throws {
+		var retagged = tags
+		retagged.isrc = "GBDUW0000059"
+		
+		let directory = try TemporaryDirectory()
+		let url = directory.url.appendingPathComponent("track.m4a")
+		try Self.silentM4A(at: url)
+		try await writer.write(tags, to: url)
+		try await writer.write(retagged, to: url)
+		let items = try await AVURLAsset(url: url).load(.metadata).filter { $0.identifier == MP4TagWriter.isrcIdentifier }
+		
+		#expect(items.count == 1)
+		#expect(try await items.first?.load(.stringValue) == "GBDUW0000059")
 	}
 	
 	/// With the `moov` box behind the audio data, as AVAudioFile writes it, and in front of it, where its chunk offsets move

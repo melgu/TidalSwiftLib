@@ -32,6 +32,15 @@ nonisolated enum MP4BoxTagWriter {
 		/// The well-known type of its `data` box
 		let dataType: UInt32
 		let value: Data
+		/// For a freeform `----` item, its name under the mean `com.apple.iTunes`
+		let name: String?
+		
+		init(type: [UInt8], dataType: UInt32, value: Data, name: String? = nil) {
+			self.type = type
+			self.dataType = dataType
+			self.value = value
+			self.name = name
+		}
 	}
 	
 	private enum DataType {
@@ -56,6 +65,7 @@ nonisolated enum MP4BoxTagWriter {
 			text("aART", tags.albumArtist),
 			text("©day", tags.releaseDate),
 			text("cprt", tags.copyright),
+			freeformText("ISRC", tags.isrc),
 		].compactMap { $0 }
 		items.append(Item(type: fourCC("trkn"), dataType: DataType.implicit, value: numberPair(tags.trackNumber, of: tags.trackTotal, trailingPadding: true)))
 		items.append(Item(type: fourCC("disk"), dataType: DataType.implicit, value: numberPair(tags.discNumber, of: tags.discTotal, trailingPadding: false)))
@@ -91,6 +101,14 @@ nonisolated enum MP4BoxTagWriter {
 			return nil
 		}
 		return Item(type: fourCC(type), dataType: DataType.utf8, value: Data(value.utf8))
+	}
+	
+	/// A `----` item, as taggers like MusicBrainz Picard write tags that iTunes has no item type for
+	private static func freeformText(_ name: String, _ value: String?) -> Item? {
+		guard let value, !value.isEmpty else {
+			return nil
+		}
+		return Item(type: fourCC("----"), dataType: DataType.utf8, value: Data(value.utf8), name: name)
 	}
 	
 	private static func coverItem(_ image: Data) -> Item {
@@ -203,6 +221,34 @@ nonisolated enum MP4BoxTagWriter {
 	/// The item types the writer sets. They replace existing ones, while other items stay, such as `iTunSMPB`,
 	/// which holds the encoder delay and padding that AAC needs for gapless playback.
 	private static let writtenTypes: Set<[UInt8]> = Set(["©nam", "©ART", "©alb", "aART", "©day", "cprt", "trkn", "disk", "cpil", "rtng", "covr"].map(fourCC))
+	/// The names of the `----` items the writer sets, under the mean ``freeformMean``
+	private static let writtenFreeformNames: Set<String> = ["ISRC"]
+	private static let freeformMean = "com.apple.iTunes"
+	
+	private static func isWritten(_ bytes: [UInt8], _ item: Box) throws -> Bool {
+		let type = Array(bytes[(item.start + 4)..<(item.start + 8)])
+		if writtenTypes.contains(type) {
+			return true
+		}
+		guard type == fourCC("----") else {
+			return false
+		}
+		var mean: String?
+		var name: String?
+		for child in try boxes(in: bytes, item.contentStart..<item.end) where child.type == "mean" || child.type == "name" {
+			// Full boxes, with version and flags before the text
+			guard child.end - child.contentStart >= 4 else {
+				throw WriteError.truncated
+			}
+			let text = String(decoding: bytes[(child.contentStart + 4)..<child.end], as: UTF8.self)
+			if child.type == "mean" {
+				mean = text
+			} else {
+				name = text
+			}
+		}
+		return mean == freeformMean && name.map(writtenFreeformNames.contains) == true
+	}
 	
 	/// The existing `meta` box, with the items replacing those of the same type in its `ilst`
 	private static func mergedMetaBox(_ bytes: [UInt8], _ meta: Box, items: [Item]) throws -> [UInt8] {
@@ -216,7 +262,7 @@ nonisolated enum MP4BoxTagWriter {
 			if child.type == "ilst", !hasList {
 				hasList = true
 				let kept = try boxes(in: bytes, child.contentStart..<child.end).filter { item in
-					!writtenTypes.contains(Array(bytes[(item.start + 4)..<(item.start + 8)]))
+					try !isWritten(bytes, item)
 				}
 				body += box(fourCC("ilst"), kept.flatMap { bytes[$0.start..<$0.end] } + itemBoxes(items))
 			} else {
@@ -237,7 +283,12 @@ nonisolated enum MP4BoxTagWriter {
 	
 	private static func itemBoxes(_ items: [Item]) -> [UInt8] {
 		items.flatMap { item in
-			box(item.type, box(fourCC("data"), bigEndian(UInt64(item.dataType), byteCount: 4) + [0, 0, 0, 0] + [UInt8](item.value)))
+			let data = box(fourCC("data"), bigEndian(UInt64(item.dataType), byteCount: 4) + [0, 0, 0, 0] + [UInt8](item.value))
+			guard let name = item.name else {
+				return box(item.type, data)
+			}
+			let mean = box(fourCC("mean"), [0, 0, 0, 0] + Array(freeformMean.utf8))
+			return box(item.type, mean + box(fourCC("name"), [0, 0, 0, 0] + Array(name.utf8)) + data)
 		}
 	}
 	
