@@ -58,7 +58,7 @@ nonisolated enum DASHDownloader {
 	static func download(_ manifest: DASHManifest, to outputURL: URL) async throws {
 		let fileManager = FileManager.default
 		try fileManager.createDirectory(at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-		let temporaryDirectory = try fileManager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: outputURL, create: true)
+		let temporaryDirectory = try fileManager.replacementDirectory(for: outputURL)
 		defer { try? fileManager.removeItem(at: temporaryDirectory) }
 		
 		let temporaryURL = temporaryDirectory.appendingPathComponent(outputURL.lastPathComponent)

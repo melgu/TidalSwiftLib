@@ -29,7 +29,7 @@ nonisolated public enum HLSDownloader {
 	public static func download(_ manifestURL: URL, to outputURL: URL, tags: VideoTags?, progress: @escaping @MainActor @Sendable (Double) -> Void) async throws {
 		let fileManager = FileManager.default
 		try fileManager.createDirectory(at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-		let temporaryDirectory = try fileManager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: outputURL, create: true)
+		let temporaryDirectory = try fileManager.replacementDirectory(for: outputURL)
 		defer { try? fileManager.removeItem(at: temporaryDirectory) }
 		
 		let (masterData, masterURL) = try await fetch(manifestURL)

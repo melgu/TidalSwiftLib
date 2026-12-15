@@ -27,7 +27,7 @@ nonisolated enum MP4TagWriter {
 		exportSession.metadata = metadataItems(for: tags)
 		let fileType: AVFileType = url.pathExtension.lowercased() == "m4a" ? .m4a : .mp4
 		
-		let temporaryDirectory = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+		let temporaryDirectory = try FileManager.default.replacementDirectory(for: url)
 		defer { try? FileManager.default.removeItem(at: temporaryDirectory) }
 		let temporaryUrl = temporaryDirectory.appendingPathComponent(url.lastPathComponent)
 		
