@@ -16,7 +16,7 @@ import OSLog
 
 private let logger = Logger(category: "Metadata")
 
-/// Format-independent tags, written by `FLACTagWriter` and `MP4TagWriter`
+/// Format-independent tags, written by `FLACTagWriter` and `MP4TagWriter`, or `MP4BoxTagWriter` without AVFoundation
 nonisolated struct AudioTags {
 	var title: String
 	var artist: String?
@@ -64,7 +64,7 @@ class Metadata {
 				try await MP4TagWriter.write(tags, to: path)
 #else
 			case "m4a", "mp4":
-				logger.notice("No tags for \(path.lastPathComponent), as MP4 tags need AVFoundation")
+				try await MP4BoxTagWriter.write(MP4BoxTagWriter.items(for: tags), to: path)
 #endif
 			default:
 				logger.error("Unsupported file type \(path.pathExtension)")

@@ -261,6 +261,21 @@ struct FLACTagWriterTests {
 
 #if canImport(AVFoundation)
 struct MP4TagWriterTests {
+	/// The AVFoundation export used on Apple's platforms, and the box writer used elsewhere, which AVFoundation checks here
+	enum Writer: CaseIterable {
+		case avFoundation
+		case boxes
+		
+		func write(_ tags: AudioTags, to url: URL) async throws {
+			switch self {
+			case .avFoundation:
+				try await MP4TagWriter.write(tags, to: url)
+			case .boxes:
+				try await MP4BoxTagWriter.write(MP4BoxTagWriter.items(for: tags), to: url)
+			}
+		}
+	}
+	
 	/// One second of silent AAC in an M4A container
 	static func silentM4A(at url: URL) throws {
 		let settings: [String: Any] = [
@@ -274,12 +289,47 @@ struct MP4TagWriterTests {
 		try file.write(from: buffer)
 	}
 	
+	/// Two seconds of a sine sweep in AAC, so misplaced audio data decodes differently
+	static func toneM4A(at url: URL) throws {
+		let settings: [String: Any] = [
+			AVFormatIDKey: kAudioFormatMPEG4AAC,
+			AVSampleRateKey: 44100,
+			AVNumberOfChannelsKey: 1,
+		]
+		let file = try AVAudioFile(forWriting: url, settings: settings)
+		let frameCount = 88200
+		let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(frameCount)))
+		buffer.frameLength = AVAudioFrameCount(frameCount)
+		let samples = try #require(buffer.floatChannelData?[0])
+		for index in 0..<frameCount {
+			let time = Float(index) / 44100
+			samples[index] = 0.5 * sin(2 * .pi * (220 + 220 * time) * time)
+		}
+		try file.write(from: buffer)
+	}
+	
+	/// The same audio with the `moov` box in front of the audio data, as Tidal's Dolby Atmos files have it
+	static func fastStartCopy(of url: URL, to outputURL: URL) async throws {
+		let exportSession = try #require(AVAssetExportSession(asset: AVURLAsset(url: url), presetName: AVAssetExportPresetPassthrough))
+		exportSession.shouldOptimizeForNetworkUse = true
+		try await exportSession.export(to: outputURL, as: .m4a)
+	}
+	
+	static func decodedSamples(of url: URL) throws -> [Float] {
+		let file = try AVAudioFile(forReading: url)
+		let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
+		try file.read(into: buffer)
+		let samples = try #require(buffer.floatChannelData?[0])
+		return Array(UnsafeBufferPointer(start: samples, count: Int(buffer.frameLength)))
+	}
+	
 	static func metadata(of url: URL) async throws -> [AVMetadataIdentifier: AVMetadataItem] {
 		let items = try await AVURLAsset(url: url).load(.metadata)
 		return Dictionary(items.compactMap { item in item.identifier.map { ($0, item) } }) { first, _ in first }
 	}
 	
-	@Test func writesITunesMetadata() async throws {
+	@Test(arguments: Writer.allCases)
+	func writesITunesMetadata(writer: Writer) async throws {
 		var withCover = tags
 		withCover.isCompilation = true
 		withCover.cover = TestImages.png
@@ -287,7 +337,7 @@ struct MP4TagWriterTests {
 		let directory = try TemporaryDirectory()
 		let url = directory.url.appendingPathComponent("track.m4a")
 		try Self.silentM4A(at: url)
-		try await MP4TagWriter.write(withCover, to: url)
+		try await writer.write(withCover, to: url)
 		let metadata = try await Self.metadata(of: url)
 		
 		func string(_ identifier: AVMetadataIdentifier) async throws -> String? {
@@ -313,7 +363,8 @@ struct MP4TagWriterTests {
 		#expect(abs(duration.seconds - 1) < 0.1)
 	}
 	
-	@Test func leavesOutMissingTags() async throws {
+	@Test(arguments: Writer.allCases)
+	func leavesOutMissingTags(writer: Writer) async throws {
 		var sparse = tags
 		sparse.artist = nil
 		sparse.albumArtist = ""
@@ -323,7 +374,7 @@ struct MP4TagWriterTests {
 		let directory = try TemporaryDirectory()
 		let url = directory.url.appendingPathComponent("track.m4a")
 		try Self.silentM4A(at: url)
-		try await MP4TagWriter.write(sparse, to: url)
+		try await writer.write(sparse, to: url)
 		let metadata = try await Self.metadata(of: url)
 		
 		#expect(metadata[.iTunesMetadataArtist] == nil)
@@ -333,6 +384,34 @@ struct MP4TagWriterTests {
 		#expect(metadata[.iTunesMetadataDiscCompilation] == nil)
 		#expect(metadata[.iTunesMetadataCoverArt] == nil)
 		#expect(metadata[.iTunesMetadataSongName] != nil)
+	}
+	
+	/// With the `moov` box behind the audio data, as AVAudioFile writes it, and in front of it, where its chunk offsets move
+	@Test(arguments: [false, true])
+	func boxWriterKeepsAudio(fastStart: Bool) async throws {
+		var withCover = tags
+		withCover.cover = TestImages.jpeg
+		
+		let directory = try TemporaryDirectory()
+		var url = directory.url.appendingPathComponent("tone.m4a")
+		try Self.toneM4A(at: url)
+		if fastStart {
+			let fastStartURL = directory.url.appendingPathComponent("fast-start.m4a")
+			try await Self.fastStartCopy(of: url, to: fastStartURL)
+			url = fastStartURL
+		}
+		let original = try Self.decodedSamples(of: url)
+		let originalDuration = try await AVURLAsset(url: url).load(.duration)
+		
+		try await Writer.boxes.write(withCover, to: url)
+		// Twice, as the second write replaces the tags of the first one and moves the offsets back and forth
+		try await Writer.boxes.write(tags, to: url)
+		
+		#expect(try Self.decodedSamples(of: url) == original)
+		#expect(try await AVURLAsset(url: url).load(.duration) == originalDuration)
+		let metadata = try await Self.metadata(of: url)
+		#expect(try await metadata[.iTunesMetadataSongName]?.load(.stringValue) == tags.title)
+		#expect(metadata[.iTunesMetadataCoverArt] == nil)
 	}
 }
 #endif

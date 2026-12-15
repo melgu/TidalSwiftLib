@@ -2,7 +2,7 @@
 
 Swift library for the unofficial Tidal API: login, search, playlists, favorites, artists, albums, mixes, lyrics, and downloads with metadata. It's the library behind the [TidalSwift](https://github.com/melgu/TidalSwift) app and the [`tidal` command line tool](https://github.com/melgu/TidalSwiftCLI).
 
-Requires macOS 14 or iOS 17 and Swift 6.2. It also builds on Linux, with a few differences: the login is stored in a file instead of the Keychain (see below), AAC and Dolby Atmos downloads stay without tags, videos are kept as the MPEG transport stream Tidal sends (`.ts`), and `makeAsset(options:)` for playback doesn't exist, as all of these need AVFoundation.
+Requires macOS 14 or iOS 17 and Swift 6.2. It also builds on Linux, with a few differences: the login is stored in a file instead of the Keychain (see below), videos are kept as the MPEG transport stream Tidal sends (`.ts`) without tags, and `makeAsset(options:)` for playback doesn't exist, as the last two need AVFoundation.
 
 
 
