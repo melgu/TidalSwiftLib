@@ -137,14 +137,21 @@ public class Download {
 		"\(video.trackNumber) \(video.title) - \(video.artists.formArtistString())"
 	}
 	
-	/// Path of a file within the destination, with slashes in names replaced, as they would create folders
+	/// Path of a file within the destination, with the name made safe for the file system
 	private func path(in destination: URL, parentFolder: String, name: String, pathExtension: String) -> URL {
 		var path = destination
 		if !parentFolder.isEmpty {
 			path.appendPathComponent(parentFolder)
 		}
-		path.appendPathComponent(name.replacingOccurrences(of: "/", with: ":"))
+		path.appendPathComponent(fileSystemName(name))
 		return path.appendingPathExtension(pathExtension)
+	}
+	
+	/// A name to use as a single file or folder name
+	///
+	/// Slashes would create folders and are replaced with colons, which Finder shows as slashes.
+	private func fileSystemName(_ name: String) -> String {
+		name.replacingOccurrences(of: "/", with: ":")
 	}
 	
 	/// Returns the downloaded file
@@ -244,7 +251,7 @@ public class Download {
 			return DownloadResult(failures: [DownloadResult.Failure(item: .album(album), error: .contentsUnavailable)])
 		}
 		let artistString = album.artists != nil ? "\(album.artists!.formArtistString()) - " : ""
-		return await downloadTracks(tracks, parentFolder: "\(parentFolder.isEmpty ? "" : "\(parentFolder)/")\(artistString)\(album.title.replacingOccurrences(of: "/", with: ":"))", options: options, task: task)
+		return await downloadTracks(tracks, parentFolder: "\(parentFolder.isEmpty ? "" : "\(parentFolder)/")\(fileSystemName(artistString + album.title))", options: options, task: task)
 	}
 	
 	@discardableResult
@@ -258,7 +265,7 @@ public class Download {
 		var result = DownloadResult()
 		for (index, album) in albums.enumerated() {
 			task.album = DownloadTask.Step(title: album.title, index: index + 1, count: albums.count)
-			result.append(await downloadAlbum(album, parentFolder: "\(parentFolder.isEmpty ? "" : "\(parentFolder)/")\(artist.name)", options: options, task: task))
+			result.append(await downloadAlbum(album, parentFolder: "\(parentFolder.isEmpty ? "" : "\(parentFolder)/")\(fileSystemName(artist.name))", options: options, task: task))
 		}
 		return result
 	}
@@ -271,6 +278,6 @@ public class Download {
 		guard let tracks = await session.playlistTracks(playlistId: playlist.uuid) else {
 			return DownloadResult(failures: [DownloadResult.Failure(item: .playlist(playlist), error: .contentsUnavailable)])
 		}
-		return await downloadTracks(tracks, parentFolder: "\(parentFolder.isEmpty ? "" : "\(parentFolder)/")\(playlist.title)", options: options, task: task)
+		return await downloadTracks(tracks, parentFolder: "\(parentFolder.isEmpty ? "" : "\(parentFolder)/")\(fileSystemName(playlist.title))", options: options, task: task)
 	}
 }
