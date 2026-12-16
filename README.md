@@ -2,7 +2,7 @@
 
 Swift library for the unofficial Tidal API: login, search, playlists, favorites, artists, albums, mixes, lyrics, and downloads with metadata. It's the library behind the [TidalSwift](https://github.com/melgu/TidalSwift) app and the [`tidal` command line tool](https://github.com/melgu/TidalSwiftCLI).
 
-Requires macOS 14 or iOS 17 and Swift 6.2. It also builds on Linux, with a few differences: the login is stored in a file instead of the Keychain (see below), videos need [ffmpeg](https://ffmpeg.org) to become MP4 files and are otherwise kept as the MPEG transport stream Tidal sends (`.ts`) without tags, and `makeAsset(options:)` for playback doesn't exist, as it needs AVFoundation.
+Requires macOS 14 or iOS 17 and Swift 6.2. It also builds on Linux and Windows, with a few differences: the login is stored in a file instead of the Keychain (see below), videos need [ffmpeg](https://ffmpeg.org) to become MP4 files and are otherwise kept as the MPEG transport stream Tidal sends (`.ts`) without tags, and `makeAsset(options:)` for playback doesn't exist, as it needs AVFoundation.
 
 
 
@@ -27,7 +27,7 @@ Until 1.0.0, the API is still settling: a new minor version (0.3.0) can contain 
 
 ## Usage
 
-`Session` is the entry point. It stores the login in the login Keychain under the service you pass, so give each app its own. On Linux, it goes into a file only the user can read, in `$XDG_CONFIG_HOME/<service>` or `~/.config/<service>`.
+`Session` is the entry point. It stores the login in the login Keychain under the service you pass, so give each app its own. On Linux, it goes into a file only the user can read, in `$XDG_CONFIG_HOME/<service>` or `~/.config/<service>`. On Windows, it goes into a file in `%LOCALAPPDATA%\<service>`, encrypted for the user with DPAPI.
 
 ```swift
 import TidalSwiftLib
