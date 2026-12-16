@@ -31,10 +31,13 @@ nonisolated enum FFmpeg {
 #if os(macOS) || os(Linux) || os(Windows)
 #if os(Windows)
 		let (separator, name): (Character, String) = (";", "ffmpeg.exe")
+		// Windows treats variable names case-insensitively and usually calls it Path
+		let path = ProcessInfo.processInfo.environment.first { $0.key.uppercased() == "PATH" }?.value
 #else
 		let (separator, name): (Character, String) = (":", "ffmpeg")
+		let path = ProcessInfo.processInfo.environment["PATH"]
 #endif
-		let folders = ProcessInfo.processInfo.environment["PATH"]?.split(separator: separator) ?? []
+		let folders = path?.split(separator: separator) ?? []
 		return folders
 			.map { URL(filePath: String($0), directoryHint: .isDirectory).appending(path: name, directoryHint: .notDirectory) }
 			.first { FileManager.default.isExecutableFile(atPath: $0.path) }
