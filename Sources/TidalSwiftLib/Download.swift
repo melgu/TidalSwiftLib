@@ -150,8 +150,23 @@ public class Download {
 	/// A name to use as a single file or folder name
 	///
 	/// Slashes would create folders and are replaced with colons, which Finder shows as slashes.
+	/// Windows forbids more characters, names that end with a dot or a space, and device names like `CON` or `AUX`, also with an extension.
 	private func fileSystemName(_ name: String) -> String {
+#if os(Windows)
+		let forbidden: Set<Character> = ["<", ">", ":", "\"", "/", "\\", "|", "?", "*"]
+		var result = String(name.map { forbidden.contains($0) || $0.asciiValue.map { $0 < 0x20 } == true ? "_" : $0 })
+		while let last = result.last, last == "." || last == " " {
+			result.removeLast()
+		}
+		let deviceNames = Set(["CON", "PRN", "AUX", "NUL"] + (1...9).flatMap { ["COM\($0)", "LPT\($0)"] })
+		let stem = result.prefix { $0 != "." }.trimmingCharacters(in: .whitespaces).uppercased()
+		if result.isEmpty || deviceNames.contains(stem) {
+			result = "_" + result
+		}
+		return result
+#else
 		name.replacingOccurrences(of: "/", with: ":")
+#endif
 	}
 	
 	/// Returns the downloaded file
