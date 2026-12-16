@@ -180,8 +180,10 @@ nonisolated enum MP4BoxTagWriter {
 			}
 		}
 		try output.close()
+		// Windows can't replace a file that is still open
+		try input.close()
 		
-		_ = try FileManager.default.replaceItemAt(url, withItemAt: temporaryUrl)
+		try FileManager.default.replaceItem(at: url, withItemAt: temporaryUrl)
 	}
 	
 	/// The `moov` box with the items in `udta › meta › ilst`, which it adds where they're missing

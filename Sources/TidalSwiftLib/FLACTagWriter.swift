@@ -80,8 +80,10 @@ nonisolated enum FLACTagWriter {
 			try output.write(contentsOf: chunk)
 		}
 		try output.close()
+		// Windows can't replace a file that is still open
+		try input.close()
 		
-		_ = try FileManager.default.replaceItemAt(url, withItemAt: temporaryUrl)
+		try FileManager.default.replaceItem(at: url, withItemAt: temporaryUrl)
 	}
 	
 	private static func readBlocks(from input: FileHandle) throws -> [Block] {
