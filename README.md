@@ -95,6 +95,12 @@ The library logs with OSLog under the subsystem `de.melgu.TidalSwiftLib` and nev
 
 
 
+## Contributing
+
+Please read the [contribution guidelines](CONTRIBUTING.md) before opening an issue or pull request. They include the policy on the use of AI.
+
+
+
 ## License
 
 TidalSwiftLib is licensed under the [GNU General Public License v3.0](LICENSE). Apps that use it have to be released under the GPL as well.
