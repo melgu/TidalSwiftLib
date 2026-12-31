@@ -77,6 +77,13 @@ public enum DownloadError: LocalizedError {
 	}
 }
 
+/// Outcome of downloading a single track or video
+public enum DownloadOutcome {
+	case downloaded(URL)
+	/// The file existed and was kept, see ``DownloadOptions/existingFiles``
+	case skipped(URL)
+}
+
 /// Outcome of downloading several tracks, which continues past failed ones
 public struct DownloadResult {
 	public enum Item {
@@ -91,26 +98,45 @@ public struct DownloadResult {
 		public let error: DownloadError
 	}
 	
+	/// A track whose file existed and was kept
+	public struct SkippedTrack {
+		public let track: Track
+		public let file: URL
+	}
+	
 	public fileprivate(set) var downloadedTracks = 0
+	/// Can be downloaded after all with ``Download/replace(_:options:)``
+	public fileprivate(set) var skippedTracks: [SkippedTrack] = []
 	public fileprivate(set) var failures: [Failure] = []
 	
 	fileprivate mutating func append(_ other: DownloadResult) {
 		downloadedTracks += other.downloadedTracks
+		skippedTracks += other.skippedTracks
 		failures += other.failures
 	}
 }
 
 public struct DownloadOptions {
+	/// What happens to files that exist where a download would be stored
+	///
+	/// Only the name and extension count, so a file is kept even if its quality differs from the requested one.
+	public enum ExistingFiles: Sendable {
+		case skip
+		case overwrite
+	}
+	
 	public var audioQuality: AudioQuality
 	/// Downloads Dolby Atmos instead of stereo for tracks that have both
 	public var preferDolbyAtmos: Bool
 	/// Folder downloads are put in. Albums, artists and playlists get a subfolder.
 	public var destination: URL
+	public var existingFiles: ExistingFiles
 	
-	public init(audioQuality: AudioQuality, preferDolbyAtmos: Bool, destination: URL) {
+	public init(audioQuality: AudioQuality, preferDolbyAtmos: Bool, destination: URL, existingFiles: ExistingFiles) {
 		self.audioQuality = audioQuality
 		self.preferDolbyAtmos = preferDolbyAtmos
 		self.destination = destination
+		self.existingFiles = existingFiles
 	}
 }
 
@@ -201,9 +227,8 @@ public class Download {
 #endif
 	}
 	
-	/// Returns the downloaded file
 	@discardableResult
-	public func download(track: Track, parentFolder: String = "", options: DownloadOptions) async throws(DownloadError) -> URL {
+	public func download(track: Track, parentFolder: String = "", options: DownloadOptions) async throws(DownloadError) -> DownloadOutcome {
 		let task = downloadStatus.startTask(title: "\(track.title) – \(track.artists.formArtistString())")
 		defer { downloadStatus.finishTask(task) }
 		
@@ -212,13 +237,17 @@ public class Download {
 	}
 	
 	/// - Parameter pathWithoutExtension: The stream decides on the extension
-	private func downloadTrack(_ track: Track, to pathWithoutExtension: URL, options: DownloadOptions) async throws(DownloadError) -> URL {
+	private func downloadTrack(_ track: Track, to pathWithoutExtension: URL, options: DownloadOptions) async throws(DownloadError) -> DownloadOutcome {
 		guard let stream = await track.audioStream(session: session, audioQuality: options.audioQuality, preferDolbyAtmos: options.preferDolbyAtmos) else {
 			displayError(title: "Error while downloading track", content: "No stream for track \(track.title)")
 			throw .streamUnavailable
 		}
 		let path = pathWithoutExtension.appendingPathExtension(stream.pathExtension)
 		let filename = path.lastPathComponent
+		if options.existingFiles == .skip, FileManager.default.fileExists(atPath: path.path) {
+			logger.debug("Skipping existing file: \(filename)")
+			return .skipped(path)
+		}
 		logger.debug("Downloading: \(filename)")
 		
 		do {
@@ -228,7 +257,7 @@ public class Download {
 			throw .transfer(underlying: error)
 		}
 		logger.debug("Download Finished: \(filename)")
-		return path
+		return .downloaded(path)
 	}
 	
 	/// Tags the file before it gets to its place, so an interrupted download doesn't leave an untagged one there
@@ -260,19 +289,38 @@ public class Download {
 		return await downloadTracks(tracks, parentFolder: parentFolder, options: options, task: task)
 	}
 	
-	private func downloadTracks(_ tracks: [Track], parentFolder: String, options: DownloadOptions, task: DownloadTask) async -> DownloadResult {
-		defer { task.track = nil }
+	/// Downloads the tracks a download skipped after all, replacing their files
+	@discardableResult
+	public func replace(_ skippedTracks: [DownloadResult.SkippedTrack], options: DownloadOptions) async -> DownloadResult {
+		let task = downloadStatus.startTask(title: skippedTracks.count == 1 ? skippedTracks[0].track.title : "\(skippedTracks.count) Tracks")
+		defer { downloadStatus.finishTask(task) }
 		
+		var options = options
+		options.existingFiles = .overwrite
+		return await downloadTracks(skippedTracks.map { ($0.track, $0.file.deletingPathExtension()) }, options: options, task: task)
+	}
+	
+	private func downloadTracks(_ tracks: [Track], parentFolder: String, options: DownloadOptions, task: DownloadTask) async -> DownloadResult {
 		let tracks = withoutDuplicates(tracks)
 		let names = Self.uniqueNames(Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, fileSystemName(formFileName($0))) }))
+		let tracksAndPaths = tracks.map { ($0, path(in: options.destination, parentFolder: parentFolder, name: names[$0.id]!)) }
+		return await downloadTracks(tracksAndPaths, options: options, task: task)
+	}
+	
+	/// - Parameter tracks: With the paths of their files, without extensions
+	private func downloadTracks(_ tracks: [(Track, URL)], options: DownloadOptions, task: DownloadTask) async -> DownloadResult {
+		defer { task.track = nil }
 		
 		var result = DownloadResult()
-		for (index, track) in tracks.enumerated() {
+		for (index, (track, path)) in tracks.enumerated() {
 			task.track = DownloadTask.Step(title: track.title, index: index + 1, count: tracks.count)
 			do {
-				let path = path(in: options.destination, parentFolder: parentFolder, name: names[track.id]!)
-				_ = try await downloadTrack(track, to: path, options: options)
-				result.downloadedTracks += 1
+				switch try await downloadTrack(track, to: path, options: options) {
+				case .downloaded:
+					result.downloadedTracks += 1
+				case .skipped(let file):
+					result.skippedTracks.append(DownloadResult.SkippedTrack(track: track, file: file))
+				}
 			} catch {
 				result.failures.append(DownloadResult.Failure(item: .track(track), error: error))
 			}
@@ -281,9 +329,28 @@ public class Download {
 		return result
 	}
 	
-	/// Only uses the destination of the options, as videos come in a single quality. Returns the downloaded file.
+	/// The file that the download of a video to the path would replace
+	private func existingVideo(at path: URL) -> URL? {
+		var candidates = [path]
+#if !canImport(AVFoundation)
+		// With ffmpeg, a transport stream from before can be downloaded again to get an MP4 file
+		if FFmpeg.executable == nil {
+			candidates.append(path.deletingPathExtension().appendingPathExtension("ts"))
+		}
+#endif
+		return candidates.first { FileManager.default.fileExists(atPath: $0.path) }
+	}
+	
+	/// Doesn't use the audio options, as videos come in a single quality
 	@discardableResult
-	public func download(video: Video, parentFolder: String = "", options: DownloadOptions) async throws(DownloadError) -> URL {
+	public func download(video: Video, parentFolder: String = "", options: DownloadOptions) async throws(DownloadError) -> DownloadOutcome {
+		let filename = formFileName(video)
+		let path = path(in: options.destination, parentFolder: parentFolder, name: fileSystemName(filename)).appendingPathExtension("mp4")
+		if options.existingFiles == .skip, let file = existingVideo(at: path) {
+			logger.debug("Skipping existing video: \(filename)")
+			return .skipped(file)
+		}
+		
 		let task = downloadStatus.startTask(title: "\(video.title) – \(video.artists.formArtistString())")
 		defer { downloadStatus.finishTask(task) }
 		
@@ -291,9 +358,7 @@ public class Download {
 			displayError(title: "Error while downloading video", content: "Couldn't get Video URL for \(video.title)")
 			throw .streamUnavailable
 		}
-		let filename = formFileName(video)
 		logger.debug("Downloading Video: \(filename)")
-		let path = path(in: options.destination, parentFolder: parentFolder, name: fileSystemName(filename)).appendingPathExtension("mp4")
 		
 		let tags = await metadata.tags(for: video)
 		let file: URL
@@ -306,7 +371,7 @@ public class Download {
 			throw .transfer(underlying: error)
 		}
 		logger.debug("Download Finished: \(filename)")
-		return file
+		return .downloaded(file)
 	}
 	
 	@discardableResult

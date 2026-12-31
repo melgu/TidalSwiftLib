@@ -36,7 +36,7 @@ struct DownloadTests {
 	}
 	
 	var options: DownloadOptions {
-		DownloadOptions(audioQuality: .high, preferDolbyAtmos: false, destination: destination)
+		DownloadOptions(audioQuality: .high, preferDolbyAtmos: false, destination: destination, existingFiles: .skip)
 	}
 	
 	static func track(_ id: Int, title: String) throws -> Track {
@@ -61,6 +61,42 @@ struct DownloadTests {
 		try await session.helpers.download.download(track: Self.track(1, title: "Song"), options: options)
 		#expect(try files() == ["1 Song - Artist.flac"])
 		#expect(try contains("ISRC1", file: destination.appendingPathComponent("1 Song - Artist.flac")))
+	}
+	
+	@Test func skipsExistingFilesUnlessReplaced() async throws {
+		let folder = destination.appendingPathComponent("Mix")
+		try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+		// The second track with the name, so its file has a number
+		let existingFile = folder.appendingPathComponent("1 Song - Artist (2).flac")
+		try Data("existing".utf8).write(to: existingFile)
+		let tracks = [try Self.track(1, title: "Song"), try Self.track(2, title: "Song")]
+		
+		let result = await session.helpers.download.download(tracks: tracks, parentFolder: "Mix", options: options)
+		#expect(result.downloadedTracks == 1)
+		#expect(result.skippedTracks.map(\.track.id) == [2])
+		#expect(result.failures.isEmpty)
+		#expect(try Data(contentsOf: existingFile) == Data("existing".utf8))
+		
+		let replaced = await session.helpers.download.replace(result.skippedTracks, options: options)
+		#expect(replaced.downloadedTracks == 1)
+		#expect(replaced.skippedTracks.isEmpty)
+		#expect(try contains("ISRC2", file: existingFile))
+		#expect(try files(in: "Mix") == ["1 Song - Artist (2).flac", "1 Song - Artist.flac"])
+	}
+	
+	@Test func keepsTheExistingFileWhenReplacingFails() async throws {
+		try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+		let existingFile = destination.appendingPathComponent("1 Song - Artist.flac")
+		try Data("existing".utf8).write(to: existingFile)
+		try FileManager.default.removeItem(at: directory.url.appendingPathComponent("stream.flac"))
+		
+		var options = options
+		options.existingFiles = .overwrite
+		await #expect(throws: DownloadError.self) {
+			try await session.helpers.download.download(track: Self.track(1, title: "Song"), options: options)
+		}
+		#expect(try Data(contentsOf: existingFile) == Data("existing".utf8))
+		#expect(try files() == ["1 Song - Artist.flac"])
 	}
 	
 	@Test func numbersSharedNamesByID() {
