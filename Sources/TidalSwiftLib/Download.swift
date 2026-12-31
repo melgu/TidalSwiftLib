@@ -137,14 +137,46 @@ public class Download {
 		"\(video.trackNumber) \(video.title) - \(video.artists.formArtistString())"
 	}
 	
-	/// Path of a file within the destination, with the name made safe for the file system
-	private func path(in destination: URL, parentFolder: String, name: String, pathExtension: String) -> URL {
+	private func formFolderName(_ album: Album) -> String {
+		let artistString = album.artists != nil ? "\(album.artists!.formArtistString()) - " : ""
+		return artistString + album.title
+	}
+	
+	/// Path of a file within the destination, without its extension. The name has to be safe for the file system.
+	private func path(in destination: URL, parentFolder: String, name: String) -> URL {
 		var path = destination
 		if !parentFolder.isEmpty {
 			path.appendPathComponent(parentFolder)
 		}
-		path.appendPathComponent(fileSystemName(name))
-		return path.appendingPathExtension(pathExtension)
+		path.appendPathComponent(name)
+		return path
+	}
+	
+	/// Adds a number to names that several items of a folder share, e.g. the first tracks of two albums in a playlist
+	///
+	/// The numbers follow the IDs instead of the items' order, so a reordered playlist keeps its file names.
+	/// Names that only differ in case count as the same, as they do for the file systems of macOS and Windows.
+	///
+	/// - Parameter names: The names by the items' IDs
+	static func uniqueNames(_ names: [Int: String]) -> [Int: String] {
+		var usedNames: Set<String> = []
+		var result: [Int: String] = [:]
+		for (id, name) in names.sorted(by: { $0.key < $1.key }) {
+			var uniqueName = name
+			var number = 2
+			while !usedNames.insert(uniqueName.lowercased()).inserted {
+				uniqueName = "\(name) (\(number))"
+				number += 1
+			}
+			result[id] = uniqueName
+		}
+		return result
+	}
+	
+	/// The items without repeated ones, which would only be downloaded to the same file again
+	private func withoutDuplicates<Item: Identifiable>(_ items: [Item]) -> [Item] {
+		var ids: Set<Item.ID> = []
+		return items.filter { ids.insert($0.id).inserted }
 	}
 	
 	/// A name to use as a single file or folder name
@@ -175,17 +207,19 @@ public class Download {
 		let task = downloadStatus.startTask(title: "\(track.title) – \(track.artists.formArtistString())")
 		defer { downloadStatus.finishTask(task) }
 		
-		return try await downloadTrack(track, parentFolder: parentFolder, options: options)
+		let path = path(in: options.destination, parentFolder: parentFolder, name: fileSystemName(formFileName(track)))
+		return try await downloadTrack(track, to: path, options: options)
 	}
 	
-	private func downloadTrack(_ track: Track, parentFolder: String, options: DownloadOptions) async throws(DownloadError) -> URL {
+	/// - Parameter pathWithoutExtension: The stream decides on the extension
+	private func downloadTrack(_ track: Track, to pathWithoutExtension: URL, options: DownloadOptions) async throws(DownloadError) -> URL {
 		guard let stream = await track.audioStream(session: session, audioQuality: options.audioQuality, preferDolbyAtmos: options.preferDolbyAtmos) else {
 			displayError(title: "Error while downloading track", content: "No stream for track \(track.title)")
 			throw .streamUnavailable
 		}
-		let filename = formFileName(track)
+		let path = pathWithoutExtension.appendingPathExtension(stream.pathExtension)
+		let filename = path.lastPathComponent
 		logger.debug("Downloading: \(filename)")
-		let path = path(in: options.destination, parentFolder: parentFolder, name: filename, pathExtension: stream.pathExtension)
 		
 		do {
 			try await store(stream, of: track, at: path)
@@ -229,11 +263,15 @@ public class Download {
 	private func downloadTracks(_ tracks: [Track], parentFolder: String, options: DownloadOptions, task: DownloadTask) async -> DownloadResult {
 		defer { task.track = nil }
 		
+		let tracks = withoutDuplicates(tracks)
+		let names = Self.uniqueNames(Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, fileSystemName(formFileName($0))) }))
+		
 		var result = DownloadResult()
 		for (index, track) in tracks.enumerated() {
 			task.track = DownloadTask.Step(title: track.title, index: index + 1, count: tracks.count)
 			do {
-				_ = try await downloadTrack(track, parentFolder: parentFolder, options: options)
+				let path = path(in: options.destination, parentFolder: parentFolder, name: names[track.id]!)
+				_ = try await downloadTrack(track, to: path, options: options)
 				result.downloadedTracks += 1
 			} catch {
 				result.failures.append(DownloadResult.Failure(item: .track(track), error: error))
@@ -255,7 +293,7 @@ public class Download {
 		}
 		let filename = formFileName(video)
 		logger.debug("Downloading Video: \(filename)")
-		let path = path(in: options.destination, parentFolder: parentFolder, name: filename, pathExtension: "mp4")
+		let path = path(in: options.destination, parentFolder: parentFolder, name: fileSystemName(filename)).appendingPathExtension("mp4")
 		
 		let tags = await metadata.tags(for: video)
 		let file: URL
@@ -273,19 +311,18 @@ public class Download {
 	
 	@discardableResult
 	public func download(album: Album, parentFolder: String = "", options: DownloadOptions) async -> DownloadResult {
-		let artistString = album.artists != nil ? "\(album.artists!.formArtistString()) - " : ""
-		let task = downloadStatus.startTask(title: "\(artistString)\(album.title)")
+		let folderName = formFolderName(album)
+		let task = downloadStatus.startTask(title: folderName)
 		defer { downloadStatus.finishTask(task) }
 		
-		return await downloadAlbum(album, parentFolder: parentFolder, options: options, task: task)
+		return await downloadAlbum(album, folder: "\(parentFolder.isEmpty ? "" : "\(parentFolder)/")\(fileSystemName(folderName))", options: options, task: task)
 	}
 	
-	private func downloadAlbum(_ album: Album, parentFolder: String, options: DownloadOptions, task: DownloadTask) async -> DownloadResult {
+	private func downloadAlbum(_ album: Album, folder: String, options: DownloadOptions, task: DownloadTask) async -> DownloadResult {
 		guard let tracks = await session.albumTracks(albumId: album.id) else {
 			return DownloadResult(failures: [DownloadResult.Failure(item: .album(album), error: .contentsUnavailable)])
 		}
-		let artistString = album.artists != nil ? "\(album.artists!.formArtistString()) - " : ""
-		return await downloadTracks(tracks, parentFolder: "\(parentFolder.isEmpty ? "" : "\(parentFolder)/")\(fileSystemName(artistString + album.title))", options: options, task: task)
+		return await downloadTracks(tracks, parentFolder: folder, options: options, task: task)
 	}
 	
 	@discardableResult
@@ -293,13 +330,18 @@ public class Download {
 		let task = downloadStatus.startTask(title: artist.name)
 		defer { downloadStatus.finishTask(task) }
 		
-		guard let albums = await session.artistAlbums(artistId: artist.id) else {
+		guard let artistAlbums = await session.artistAlbums(artistId: artist.id) else {
 			return DownloadResult(failures: [DownloadResult.Failure(item: .artist(artist), error: .contentsUnavailable)])
 		}
+		let albums = withoutDuplicates(artistAlbums)
+		// Tidal often has several versions of an album with the same title
+		let names = Self.uniqueNames(Dictionary(uniqueKeysWithValues: albums.map { ($0.id, fileSystemName(formFolderName($0))) }))
+		let artistFolder = "\(parentFolder.isEmpty ? "" : "\(parentFolder)/")\(fileSystemName(artist.name))"
+		
 		var result = DownloadResult()
 		for (index, album) in albums.enumerated() {
 			task.album = DownloadTask.Step(title: album.title, index: index + 1, count: albums.count)
-			result.append(await downloadAlbum(album, parentFolder: "\(parentFolder.isEmpty ? "" : "\(parentFolder)/")\(fileSystemName(artist.name))", options: options, task: task))
+			result.append(await downloadAlbum(album, folder: "\(artistFolder)/\(names[album.id]!)", options: options, task: task))
 		}
 		return result
 	}

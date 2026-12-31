@@ -62,5 +62,21 @@ struct DownloadTests {
 		#expect(try files() == ["1 Song - Artist.flac"])
 		#expect(try contains("ISRC1", file: destination.appendingPathComponent("1 Song - Artist.flac")))
 	}
+	
+	@Test func numbersSharedNamesByID() {
+		#expect(Download.uniqueNames([3: "Song", 1: "song", 2: "Other"]) == [1: "song", 2: "Other", 3: "Song (2)"])
+		#expect(Download.uniqueNames([1: "Song", 2: "Song (2)", 3: "Song"]) == [1: "Song", 2: "Song (2)", 3: "Song (3)"])
+	}
+	
+	@Test func keepsTracksWithTheSameNameApart() async throws {
+		let first = try Self.track(1, title: "Song")
+		let second = try Self.track(2, title: "Song")
+		// The first one is in the list twice
+		let result = await session.helpers.download.download(tracks: [second, first, first], parentFolder: "Mix", options: options)
+		#expect(result.downloadedTracks == 2)
+		#expect(try files(in: "Mix") == ["1 Song - Artist (2).flac", "1 Song - Artist.flac"])
+		#expect(try contains("ISRC1", file: destination.appendingPathComponent("Mix/1 Song - Artist.flac")))
+		#expect(try contains("ISRC2", file: destination.appendingPathComponent("Mix/1 Song - Artist (2).flac")))
+	}
 }
 #endif
