@@ -1,0 +1,66 @@
+//
+//  DownloadTests.swift
+//  TidalSwiftLibTests
+//
+
+// Elsewhere, URLSession doesn't load the file URLs that take the place of Tidal's streams
+#if canImport(Darwin)
+import Foundation
+import Testing
+@testable import TidalSwiftLib
+
+/// Downloads tracks whose streams are local files
+@MainActor
+struct DownloadTests {
+	let fake = FakeTransport()
+	let session: Session
+	let directory: TemporaryDirectory
+	let destination: URL
+	
+	init() throws {
+		directory = try TemporaryDirectory()
+		destination = directory.url.appendingPathComponent("Downloads", isDirectory: true)
+		session = Session(config: Config(accessToken: "token", refreshToken: "refresh", clientID: "client"), keychainService: "de.melgu.TidalSwiftLib.unit-tests")
+		session.countryCode = "DE"
+		session.userId = 1
+		session.transport = fake.transport
+		
+		let stream = directory.url.appendingPathComponent("stream.flac")
+		try FLACTagWriterTests.flacFile([FLACTagWriterTests.streamInfo]).write(to: stream)
+		let manifest = Data(#"{"codecs":"flac","encryptionType":"NONE","urls":["\#(stream.absoluteString)"]}"#.utf8).base64EncodedString()
+		let playbackInfo = #"{"audioMode":"STEREO","audioQuality":"LOSSLESS","manifestMimeType":"application/vnd.tidal.bts","manifest":"\#(manifest)"}"#
+		fake.answer { request in
+			guard request.url?.path.hasSuffix("/playbackinfopostpaywall") == true else { return nil }
+			return FakeTransport.Answer(statusCode: 200, body: playbackInfo)
+		}
+	}
+	
+	var options: DownloadOptions {
+		DownloadOptions(audioQuality: .high, preferDolbyAtmos: false, destination: destination)
+	}
+	
+	static func track(_ id: Int, title: String) throws -> Track {
+		let json = """
+			{"id":\(id),"title":"\(title)","duration":1,"replayGain":0,"allowStreaming":true,"streamReady":true,"trackNumber":1,"volumeNumber":1,\
+			"popularity":0,"url":"https://tidal.com/track/\(id)","editable":false,"explicit":false,"isrc":"ISRC\(id)",\
+			"artists":[{"id":1,"name":"Artist"}],"album":{"id":1,"title":"Album"}}
+			"""
+		return try JSONDecoder.custom.decode(Track.self, from: Data(json.utf8))
+	}
+	
+	/// Files in the destination, including hidden ones that would be left over
+	func files(in folder: String = "") throws -> [String] {
+		try FileManager.default.contentsOfDirectory(atPath: destination.appendingPathComponent(folder).path).sorted()
+	}
+	
+	func contains(_ text: String, file: URL) throws -> Bool {
+		try Data(contentsOf: file).range(of: Data(text.utf8)) != nil
+	}
+	
+	@Test func storesATaggedTrack() async throws {
+		try await session.helpers.download.download(track: Self.track(1, title: "Song"), options: options)
+		#expect(try files() == ["1 Song - Artist.flac"])
+		#expect(try contains("ISRC1", file: destination.appendingPathComponent("1 Song - Artist.flac")))
+	}
+}
+#endif

@@ -188,15 +188,34 @@ public class Download {
 		let path = path(in: options.destination, parentFolder: parentFolder, name: filename, pathExtension: stream.pathExtension)
 		
 		do {
-			try await stream.download(to: path)
+			try await store(stream, of: track, at: path)
 		} catch {
 			displayError(title: "Error while downloading track", content: "Download failed for track \(track.title). Error: \(error)")
 			throw .transfer(underlying: error)
 		}
-		
-		await metadata.setMetadata(for: track, at: path)
 		logger.debug("Download Finished: \(filename)")
 		return path
+	}
+	
+	/// Tags the file before it gets to its place, so an interrupted download doesn't leave an untagged one there
+	private func store(_ stream: AudioStream, of track: Track, at path: URL) async throws {
+		let fileManager = FileManager.default
+		try fileManager.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+		let temporaryDirectory = try fileManager.replacementDirectory(for: path)
+		defer { try? fileManager.removeItem(at: temporaryDirectory) }
+		
+		// A short name, as the tag writers add another directory and Windows limits the length of paths
+		let temporaryFile = temporaryDirectory.appendingPathComponent("track").appendingPathExtension(stream.pathExtension)
+		try await stream.download(to: temporaryFile)
+		await metadata.setMetadata(for: track, at: temporaryFile)
+		// Tagging doesn't throw when cancelled, but leaves out what it couldn't load
+		try Task.checkCancellation()
+		
+		if fileManager.fileExists(atPath: path.path) {
+			try fileManager.replaceItem(at: path, withItemAt: temporaryFile)
+		} else {
+			try fileManager.moveItem(at: temporaryFile, to: path)
+		}
 	}
 	
 	@discardableResult
